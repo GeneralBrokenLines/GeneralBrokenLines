@@ -80,6 +80,8 @@
  *  to the local track parameters.
  *  The external parameters can describe the full kinematics (all track parameters)
  *  or only the geometry (position parameters at common vertex).
+ *  External measurements (like a beam spot or mass constraint) of the external parameters
+ *  can be added and can depend on global parameters too (e.g. beam spot position or mass offset).
  *
  *  The conventions for the coordinate systems follow:
  *  Derivation of Jacobians for the propagation of covariance
@@ -119,6 +121,8 @@
  *            <tt>[..] = traj.getMeasResults(label) </tt>
  *        - Optionally get residuals with errors for scatterers:\n
  *            <tt>[..] = traj.getScatResults(label) </tt>
+ *    -# Optionally add global parameters to the external measurements of a composed trajectory:\n
+ *            <tt>traj.addExternalGlobals(..)</tt>
  *    -# Optionally write trajectory to MP binary file (doesn't needs to be fitted):\n
  *            <tt>traj.milleOut(..)</tt>
  *
@@ -146,6 +150,7 @@
  *  An example silicon tracker is described in exampleSit.cpp
  *  and an example sector of forward drift chambers in exampleDc.cpp.
  *  Composed trajectories in a cylindrical drift chamber are used in exampleComposedGeo.cpp and exampleComposedKin.cpp.
+ *  Global parameters in external measurements of composed trajectories are tested in exampleExternalGlobals.cpp.
  *
  *  \section ref_sec References
  *    - V. Blobel, C. Kleinwort, F. Meier,
@@ -351,6 +356,12 @@ GblTrajectory::GblTrajectory(const std::vector<std::pair<std::vector<GblPoint>, 
 	// convert from ROOT
 	unsigned int nExtMeas = aDerivatives.GetNrows();
 	unsigned int nExtPar = aDerivatives.GetNcols();
+	externalTransformation.resize(nExtMeas, nExtMeas); // needed for global derivatives (addExternalGlobals)
+	for (unsigned int i = 0; i < nExtMeas; ++i) {
+		for (unsigned int j = 0; j < nExtMeas; ++j) {
+			externalTransformation(i, j) = extTransformation(i, j);
+		}
+	}
 	externalDerivatives.resize(nExtMeas, nExtPar);
 	externalMeasurements.resize(nExtMeas);
 	externalPrecisions.resize(nExtMeas);
@@ -1697,6 +1708,63 @@ unsigned int GblTrajectory::fit(double &Chi2, int &Ndf, double &lostWeight,
 	return ierr;
 }
 
+/// Add global derivatives to the external measurements of a composed trajectory.
+/**
+ * The external measurements (e.g. a beam spot or mass constraint) may depend on global
+ * parameters determined by Millepede-II (e.g. the beam spot position or a mass offset).
+ * The global derivatives are only written to the MP-II binary file (milleOut()), they
+ * don't enter the fit. Replaces previously added global derivatives.
+ * A wrong size of the derivatives matrix invalidates the trajectory.
+ *
+ * \param [in] aLabels Global derivatives labels
+ * \param [in] aDerivatives Global derivatives (matrix, rows: external measurements as passed
+ *                          to the constructor (before diagonalization), columns: labels)
+ */
+void GblTrajectory::addExternalGlobals(const std::vector<int> &aLabels,
+		const Eigen::MatrixXd &aDerivatives) {
+	const Eigen::Index nExtMeas = externalMeasurements.rows();
+	const Eigen::Index nLabels = aLabels.size();
+	if (aDerivatives.rows() != nExtMeas or aDerivatives.cols() != nLabels) {
+		std::cout
+				<< " GblTrajectory::addExternalGlobals failed: derivatives matrix "
+				<< aDerivatives.rows() << "x" << aDerivatives.cols()
+				<< ", expected " << nExtMeas << "x" << nLabels
+				<< " (external measurements x labels)" << std::endl;
+		constructOK = false;
+		return;
+	}
+	externalGlobalLabels = aLabels;
+	// diagonalized external measurements (if any)
+	if (externalTransformation.size()) {
+		externalGlobalDerivatives = externalTransformation * aDerivatives;
+	} else {
+		externalGlobalDerivatives = aDerivatives;
+	}
+}
+
+#ifdef GBL_EIGEN_SUPPORT_ROOT
+/// Add global derivatives to the external measurements of a composed trajectory.
+/**
+ * See addExternalGlobals(const std::vector<int>&, const Eigen::MatrixXd&).
+ *
+ * \param [in] aLabels Global derivatives labels
+ * \param [in] aDerivatives Global derivatives (matrix, rows: external measurements as passed
+ *                          to the constructor (before diagonalization), columns: labels)
+ */
+void GblTrajectory::addExternalGlobals(const std::vector<int> &aLabels,
+		const TMatrixD &aDerivatives) {
+	// convert from ROOT
+	unsigned int nRows = aDerivatives.GetNrows();
+	unsigned int nCols = aDerivatives.GetNcols();
+	MatrixXd tmpDerivatives(nRows, nCols);
+	for (unsigned int i = 0; i < nRows; ++i) {
+		for (unsigned int j = 0; j < nCols; ++j)
+			tmpDerivatives(i, j) = aDerivatives(i, j);
+	}
+	addExternalGlobals(aLabels, tmpDerivatives);
+}
+#endif
+
 /// Write valid trajectory to Millepede-II binary file.
 /**
  * Trajectory state after construction (independent of fitting) is used.
@@ -1721,16 +1789,25 @@ void GblTrajectory::milleOut(Mille::MilleRecord *aMille) {
 	labGlobal.reserve(maxNumGlobals);
 	derGlobal.reserve(maxNumGlobals);
 	std::vector<GblData>::iterator itData;
+	unsigned int iExtMeas = 0; // external measurement data blocks are created in order (see prepare())
 	for (itData = theData.begin(); itData != theData.end(); ++itData) {
 		itData->getAllData(aValue, aErr, numLocal, labLocal, derLocal, aTraj,
 				aPoint, aMeas, aRow);
 		if (itData->getType() == InternalMeasurement)
 			thePoints[aTraj][aPoint].getGlobalLabelsAndDerivatives(aMeas, aRow,
 					labGlobal, derGlobal);
-		else{
+		else if (itData->getType() == ExternalMeasurement
+				and externalGlobalLabels.size()) {
+			labGlobal = externalGlobalLabels;
+			derGlobal.resize(externalGlobalLabels.size());
+			for (unsigned int i = 0; i < externalGlobalLabels.size(); ++i)
+				derGlobal[i] = externalGlobalDerivatives(iExtMeas, i);
+		} else {
 			labGlobal.resize(0);
 			derGlobal.resize(0);
 		}
+		if (itData->getType() == ExternalMeasurement)
+			++iExtMeas;
 		aMille->addData(aValue, aErr, 
 			Mille::MilleArrayView<unsigned int>(labLocal, numLocal), 
 			Mille::MilleArrayView<double>(derLocal, numLocal), 
@@ -1794,6 +1871,15 @@ void GblTrajectory::printTrajectory(unsigned int level) const {
 			std::cout << externalPrecisions.format(CleanFmt) << std::endl;
 			std::cout << "  Derivatives:" << std::endl;
 			std::cout << externalDerivatives.format(CleanFmt) << std::endl;
+			if (externalGlobalLabels.size()) {
+				std::cout << "  Global labels:";
+				for (int label : externalGlobalLabels)
+					std::cout << " " << label;
+				std::cout << std::endl;
+				std::cout << "  Global derivatives:" << std::endl;
+				std::cout << externalGlobalDerivatives.format(CleanFmt)
+						<< std::endl;
+			}
 		}
 		if (externalPoint) {
 			std::cout << " External seed:" << std::endl;

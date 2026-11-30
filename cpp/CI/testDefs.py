@@ -6,7 +6,8 @@ listOfTests = ["GBL_example1",
                        "GBL_exampleComposedKin", 
                        "GBL_exampleDc", 
                        "GBL_exampleSit",
-                       "GBL_exampleComposedTrajectory"
+                       "GBL_exampleComposedTrajectory",
+                       "GBL_exampleExternalGlobals"
                        ]
 
 def logFileName(testName: str, isRef: bool = False)-> str:
