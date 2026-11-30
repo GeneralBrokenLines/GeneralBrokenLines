@@ -1,0 +1,10 @@
+ Expected G^T*P*G:
+ 2635.48 -643.817
+-643.817  3144.97
+ Expected G^T*P*m:  5.91478 -4.43261
+ GblTrajectory::addExternalGlobals failed: derivatives matrix 2x2, expected 3x2 (external measurements x labels)
+ Wrong size of global derivatives: trajectory invalid (OK)
+ Eigen, precision matrix: global derivatives found yes, G^T*P*G OK, G^T*P*m OK, G^T*P*D OK
+ Eigen, precision vector: global derivatives found yes, G^T*P*G OK, G^T*P*m OK, G^T*P*D OK
+ ROOT, precision matrix: global derivatives found yes, G^T*P*G OK, G^T*P*m OK, G^T*P*D OK
+ OK

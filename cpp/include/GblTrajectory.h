@@ -155,6 +155,12 @@ public:
 			TVectorD &aResiduals, TVectorD &aMeasErrors, TVectorD &aResErrors,
 			TVectorD &aDownWeights);
 #endif
+	void addExternalGlobals(const std::vector<int> &aLabels,
+			const Eigen::MatrixXd &aDerivatives);
+#ifdef GBL_EIGEN_SUPPORT_ROOT
+	void addExternalGlobals(const std::vector<int> &aLabels,
+			const TMatrixD &aDerivatives);
+#endif
 	unsigned int getLabels(std::vector<unsigned int> &aLabelList) const;
 	unsigned int getLabels(std::vector<std::vector<unsigned int> > &aLabelList) const;
 	unsigned int fit(double &Chi2, int &Ndf, double &lostWeight, const std::string &optionList = "", unsigned int aLabel = 0);
@@ -195,6 +201,9 @@ private:
 	Eigen::MatrixXd externalDerivatives{}; ///< Derivatives for external measurements of composed trajectory
 	Eigen::VectorXd externalMeasurements{}; ///< Residuals for external measurements of composed trajectory
 	Eigen::VectorXd externalPrecisions{}; ///< Precisions for external measurements of composed trajectory
+	Eigen::MatrixXd externalTransformation{}; ///< Diagonalization of external measurements of composed trajectory (rows: diagonalized, columns: as given; empty: none)
+	std::vector<int> externalGlobalLabels{}; ///< Labels of global (MP-II) derivatives of external measurements of composed trajectory
+	Eigen::MatrixXd externalGlobalDerivatives{}; ///< Derivatives of (diagonalized) external measurements vs global (MP-II) parameters
 	// linear equation system
 	VVector theVector{}; ///< Vector of linear equation system
 	BorderedBandMatrix theMatrix{}; ///< (Bordered band) matrix of linear equation system
@@ -262,6 +271,7 @@ GblTrajectory::GblTrajectory(
 			extPrecisions };
 	// @TODO   if (extEigen.info() != Success) abort();
 	auto extTransformation = extEigen.eigenvectors().transpose();
+	externalTransformation = extTransformation; // needed for global derivatives (addExternalGlobals)
 	externalDerivatives.resize(extDerivatives.rows(), extDerivatives.cols());
 	externalDerivatives = extTransformation * extDerivatives;
 	externalMeasurements.resize(extMeasurements.size());
